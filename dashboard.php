@@ -15,6 +15,7 @@ $login_name = get_session_value('login');
 $member_name = '';
 $last_order_date = '';
 $current_balance = 0;
+$balance_updated = '';
 $next_torn_label = '';
 
 try {
@@ -34,11 +35,14 @@ try {
         }
     }
 
-    // Saldo actual (des de aixada_account)
+    // Current balance and timestamp of the latest account movement
     $account_id = $uf_id + 1000; // Per a les UF, account_id = uf_id + 1000
-    $rs = $db->Execute('SELECT balance FROM aixada_account WHERE account_id = :1q ORDER BY ts DESC LIMIT 1', $account_id);
+    $rs = $db->Execute('SELECT balance, ts FROM aixada_account WHERE account_id = :1q ORDER BY ts DESC LIMIT 1', $account_id);
     if ($row = $rs->fetch_assoc()) {
         $current_balance = $row['balance'];
+        if (!empty($row['ts']) && $row['ts'] != '0000-00-00 00:00:00') {
+            $balance_updated = date('d/m/Y', strtotime($row['ts']));
+        }
     }
 
     DBWrap::get_instance()->free_next_results();
@@ -121,6 +125,65 @@ try {
                 section.style.display = 'none';
             }
         }
+
+        function placeBalanceNote(btn, note) {
+            var pad = 8;
+            var rect = btn.getBoundingClientRect();
+            var width = Math.min(260, window.innerWidth - pad * 2);
+            note.style.width = width + 'px';
+            var left = rect.left + (rect.width / 2) - (width / 2);
+            if (left < pad) left = pad;
+            if (left + width > window.innerWidth - pad) left = window.innerWidth - pad - width;
+            var top = rect.bottom + 6;
+            note.style.left = left + 'px';
+            note.style.top = top + 'px';
+            var height = note.offsetHeight;
+            if (top + height > window.innerHeight - pad) {
+                note.style.top = Math.max(pad, rect.top - 6 - height) + 'px';
+            }
+        }
+
+        function setBalanceNoteOpen(open) {
+            var btn = document.getElementById('balance-updated-btn');
+            var note = document.getElementById('balance-note');
+            if (!btn || !note) return;
+            if (open) {
+                note.removeAttribute('hidden');
+                btn.setAttribute('aria-expanded', 'true');
+                placeBalanceNote(btn, note);
+            } else {
+                note.setAttribute('hidden', '');
+                btn.setAttribute('aria-expanded', 'false');
+            }
+        }
+
+        document.addEventListener('click', function (e) {
+            var btn = document.getElementById('balance-updated-btn');
+            var note = document.getElementById('balance-note');
+            if (!btn || !note) return;
+            if (btn.contains(e.target)) {
+                setBalanceNoteOpen(note.hasAttribute('hidden'));
+                return;
+            }
+            if (!note.hasAttribute('hidden') && !note.contains(e.target)) {
+                setBalanceNoteOpen(false);
+            }
+        });
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') setBalanceNoteOpen(false);
+        });
+
+        window.addEventListener('resize', function () {
+            var btn = document.getElementById('balance-updated-btn');
+            var note = document.getElementById('balance-note');
+            if (btn && note && !note.hasAttribute('hidden')) placeBalanceNote(btn, note);
+        });
+        window.addEventListener('scroll', function () {
+            var btn = document.getElementById('balance-updated-btn');
+            var note = document.getElementById('balance-note');
+            if (btn && note && !note.hasAttribute('hidden')) placeBalanceNote(btn, note);
+        }, true);
     </script>
 
     <style>
@@ -140,6 +203,41 @@ try {
             grid-template-columns: repeat(4, 1fr) !important;
             gap: 10px !important;
         }
+        .info-card .balance-updated {
+            margin: 4px 0 0;
+            font-size: 0.68rem;
+            line-height: 1.2;
+            font-weight: 400;
+            color: #9ca3af;
+        }
+        .balance-updated-btn {
+            appearance: none;
+            background: none;
+            border: 0;
+            padding: 1px 0;
+            margin: 0;
+            font: inherit;
+            color: inherit;
+            cursor: pointer;
+            text-decoration: underline dotted;
+            text-underline-offset: 2px;
+        }
+        .balance-note {
+            position: fixed;
+            z-index: 50;
+            box-sizing: border-box;
+            padding: 8px 10px;
+            background: #fff;
+            color: #4b5563;
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+            font-size: 0.78rem;
+            line-height: 1.4;
+            font-weight: 400;
+            text-align: left;
+        }
+        .balance-note[hidden] { display: none !important; }
         /* En pantalles petites, encongim text i marges perquè les 4 hi càpiguen */
         @media (max-width: 768px) {
             .user-info-grid { gap: 6px !important; }
@@ -147,6 +245,7 @@ try {
             .info-card h3 { font-size: 0.6rem !important; letter-spacing: 0 !important; }
             .info-card .info-value { font-size: 0.95rem !important; }
             .info-card a { font-size: 0.58rem !important; }
+            .info-card .balance-updated { font-size: 0.52rem !important; }
         }
         @media (max-width: 480px) {
             .user-info-grid { gap: 4px !important; }
@@ -154,6 +253,7 @@ try {
             .info-card h3 { font-size: 0.5rem !important; }
             .info-card .info-value { font-size: 0.78rem !important; }
             .info-card a { font-size: 0.5rem !important; }
+            .info-card .balance-updated { font-size: 0.45rem !important; }
         }
     </style>
 </head>
@@ -206,6 +306,12 @@ try {
                 <div class="info-card">
                     <h3>Saldo Actual</h3>
                     <p class="info-value"><?php echo number_format($current_balance, 2); ?> €</p>
+                    <?php if ($balance_updated): ?>
+                    <p class="balance-updated">
+                        <button type="button" id="balance-updated-btn" class="balance-updated-btn" aria-expanded="false" aria-controls="balance-note">Actualitzat <?php echo htmlspecialchars($balance_updated); ?></button>
+                        <span id="balance-note" class="balance-note" role="tooltip" hidden>El procés de comptes és sobretot manual: el fan persones de la cooperativa mes a mes. Per això el saldo no sempre està actualitzat. Que no ho estigui no vol dir que no puguis fer comanda.</span>
+                    </p>
+                    <?php endif; ?>
                 </div>
                 <div class="info-card">
                     <h3>Proper <strong>repartiment</strong></h3>
@@ -312,7 +418,8 @@ try {
                         <p>
                             <a href="https://lavinagreta.org/acta-marc-2026" class="dashboard-link" target="_blank">MARÇ</a> –
                             <a href="https://lavinagreta.org/acta-maig-2026" class="dashboard-link" target="_blank">MAIG</a> –
-                            <a href="https://lavinagreta.org/acta-juliol-2026" class="dashboard-link" target="_blank">JULIOL</a>
+                            <a href="https://lavinagreta.org/acta-juliol-2026" class="dashboard-link" target="_blank">JULIOL</a> –
+                            <a href="https://lavinagreta.org/acta-novembre-2026/" class="dashboard-link" target="_blank">NOVEMBRE</a>
                         </p>
                     </div>
                     <br>
